@@ -65,6 +65,7 @@ _DEFAULT_JOB_IDS = {
     "forven-data-btcdom-collect",
     "forven-quant-skills-consolidation",
     "forven-stale-triage",
+    "forven-ratelimit-reset",
     "forven-auto-intake",
     "forven-wal-checkpoint",
     "forven-db-maintenance",
@@ -1971,6 +1972,37 @@ async def run_job(job: dict) -> tuple[str, str | None]:
             await _run_sync_job(run_overnight_summary_job, lookback)
             return "ok", None
 
+        # Rate-limit task reset — requeue failed agent_tasks caused by transient
+        # provider errors (429, 413, disconnected) so they retry automatically.
+        # Never touches done/reviewed/running tasks.
+        if kind == "ratelimit_task_reset":
+            import re as _re
+            _transient = _re.compile(
+                r"429|413|rate.?limit|too many requests|payload too large"
+                r"|server disconnected|connection reset|503|502",
+                _re.IGNORECASE,
+            )
+            max_resets = int(payload.get("max_resets_per_task", 5)) if isinstance(payload, dict) else 5
+            reset_count = 0
+            with get_db() as conn:
+                rows = conn.execute(
+                    "SELECT id, retry_count, error FROM agent_tasks WHERE status='failed'"
+                ).fetchall()
+                for row in rows:
+                    if not _transient.search(str(row["error"] or "")):
+                        continue
+                    if (row["retry_count"] or 0) >= max_resets:
+                        continue
+                    conn.execute(
+                        "UPDATE agent_tasks SET status='pending', error=NULL, retry_count=0"
+                        " WHERE id=? AND status='failed'",
+                        (row["id"],),
+                    )
+                    reset_count += 1
+            if reset_count:
+                log.info("ratelimit_task_reset: requeued %d rate-limited failed tasks", reset_count)
+            return "ok", None
+
         # Shell command execution
         proc = await asyncio.create_subprocess_shell(
             command,
@@ -2910,6 +2942,18 @@ def seed_forven_jobs():
         command="stale-triage",
         timezone_str="UTC",
         payload={"kind": "stale_triage", "days": 7},
+    )
+
+    # 4c1b. Rate-limit task reset — requeue failed tasks caused by 429/413/disconnected.
+    # Runs every 20 min; only touches status='failed' with transient error patterns.
+    add_job(
+        job_id="forven-ratelimit-reset",
+        name="Rate-Limit Task Recovery",
+        schedule_type="interval",
+        schedule_expr="1200000",  # 20 min in ms
+        command="ratelimit-reset",
+        timezone_str="UTC",
+        payload={"kind": "ratelimit_task_reset", "max_resets_per_task": 5},
     )
 
     # 4c2. Auto-Intake — Periodic scan for newly dropped custom strategy files.

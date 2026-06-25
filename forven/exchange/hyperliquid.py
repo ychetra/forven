@@ -27,6 +27,14 @@ from forven.db import kv_get
 
 log = logging.getLogger("forven.exchange.hl")
 
+_BINANCE_FUTURES = "binance_futures"
+
+
+def _active_exchange() -> str:
+    """Return the configured exchange backend (default: hyperliquid)."""
+    return os.environ.get("FORVEN_EXCHANGE", "hyperliquid").lower().strip()
+
+
 # Tick sizes per asset
 TICK_SIZES = {"BTC": 1.0, "ETH": 0.1, "SOL": 0.001}
 _HL_CRED_KEYS = ("HL_API_SECRET", "HL_API_KEY", "HL_WALLET_ADDRESS", "USE_TESTNET")
@@ -714,7 +722,10 @@ def _resolve_testnet_flag(default_testnet: bool, creds: dict | None = None) -> b
 
 
 def resolve_configured_testnet(default_testnet: bool | None = None) -> bool:
-    """Resolve the active Hyperliquid network from execution mode + configured credentials."""
+    """Resolve the active network from execution mode + configured credentials."""
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import resolve_configured_testnet as _f
+        return _f(default_testnet)
     if default_testnet is None:
         mode = str(get_execution_mode() or "paper").strip().lower()
         default_testnet = mode not in {"live", "mainnet"}
@@ -1280,6 +1291,9 @@ def market_order(
 
     vault_address routes the order to a sub-account (Approach C direction book).
     """
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import market_order as _f
+        return _f(asset, side, size, stop_loss_price, take_profit_price, idempotency_key, testnet, vault_address)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         from forven.sim.mock_exchange import sim_market_order
@@ -1406,6 +1420,9 @@ def limit_order(
 
     vault_address routes the order to a sub-account (Approach C direction book).
     """
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import limit_order as _f
+        return _f(asset, side, size, price, stop_loss_price, take_profit_price, tif, idempotency_key, testnet, vault_address)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         from forven.sim.mock_exchange import sim_market_order
@@ -1528,6 +1545,9 @@ def limit_order(
 
 def cancel_order(asset: str, oid: int, testnet: bool = True, vault_address: str | None = None) -> dict:
     """Cancel an order (optionally on a routed sub-account)."""
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import cancel_order as _f
+        return _f(asset, oid, testnet, vault_address)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         return {"status": "ok", "cancelled": True, "oid": oid}
@@ -1551,6 +1571,9 @@ def place_protective_stop(
     vault_address must match the sub-account holding the position so the stop is
     reduce-only against the correct book's net position.
     """
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import place_protective_stop as _f
+        return _f(asset, position_direction, size, stop_loss_price, testnet=testnet, vault_address=vault_address)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         return {
@@ -1636,6 +1659,9 @@ def place_take_profit(
     The post-trigger fill cap is widened past the trigger (LOE-1) so the market
     leg fills in a fast move; the trigger itself stays at the true TP price.
     """
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import place_take_profit as _f
+        return _f(asset, position_direction, size, take_profit_price, testnet=testnet, vault_address=vault_address)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         return {
@@ -1726,6 +1752,9 @@ def set_leverage(
     unset means the venue default (often 20-40x) applies, which silently breaks
     every downstream stop-distance / liquidation calc.
     """
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import set_leverage as _f
+        return _f(asset, leverage, testnet=testnet, vault_address=vault_address, is_cross=is_cross)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         return {"status": "ok", "sim": True}
@@ -1768,6 +1797,9 @@ def asset_leverage_on_exchange(asset: str, *, testnet: bool = True, account_addr
 
 def cancel_all_orders(asset: str | None = None, testnet: bool = True, vault_address: str | None = None) -> list[dict]:
     """Cancel all open orders, optionally filtered by asset and routed sub-account."""
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import cancel_all_orders as _f
+        return _f(asset, testnet, vault_address)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         return []
@@ -1801,6 +1833,9 @@ def close_position(
     None preserves the historical 3% offset; values are clamped to
     ``_MAX_EMERGENCY_SLIPPAGE_FRAC`` to stay inside the exchange price band.
     """
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import close_position as _f
+        return _f(asset, size, side, testnet, vault_address, slippage_bps=slippage_bps)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         from forven.sim.mock_exchange import sim_close_position
@@ -1862,6 +1897,9 @@ def close_position(
 
 def get_positions(testnet: bool = True, *, account_address: str | None = None) -> dict:
     """Get all open positions and margin summary (optionally for a sub-account)."""
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import get_positions as _f
+        return _f(testnet, account_address=account_address)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         from forven.sim.mock_exchange import sim_get_positions
@@ -1882,6 +1920,9 @@ def get_account_value(
     testnet: bool = True, require_connection: bool = False, *, account_address: str | None = None
 ) -> dict:
     """Get account equity, margin, and available balance (optionally for a sub-account)."""
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import get_account_value as _f
+        return _f(testnet, require_connection, account_address=account_address)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         from forven.sim.mock_exchange import sim_get_account_value
@@ -1969,6 +2010,9 @@ def get_account_value(
 
 def get_open_orders(testnet: bool = True, *, account_address: str | None = None) -> list:
     """Get all open orders (optionally for a sub-account)."""
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import get_open_orders as _f
+        return _f(testnet, account_address=account_address)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         return []
@@ -1994,6 +2038,9 @@ def get_user_fills(
     recover the TRUE exit price/fee of a closed position instead of stamping the
     reconcile-time mid (H4). Best-effort: returns [] on any failure.
     """
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import get_user_fills as _f
+        return _f(testnet, account_address=account_address, start_time_ms=start_time_ms)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         return []
@@ -2027,6 +2074,9 @@ def get_user_fills(
 
 def get_all_mids(testnet: bool = True) -> dict[str, float]:
     """Get all mid prices."""
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import get_all_mids as _f
+        return _f(testnet)
     from forven.sim.clock import is_sim_active
     if is_sim_active():
         from forven.sim.mock_exchange import sim_get_all_mids
@@ -2066,6 +2116,9 @@ def _is_valid_price(value) -> bool:
 
 def get_candles(coin: str, interval: str = "1h", bars: int = 220, testnet: bool = True) -> list[float]:
     """Get closing prices for a coin."""
+    if _active_exchange() == _BINANCE_FUTURES:
+        from forven.exchange.binance_futures import get_candles as _f
+        return _f(coin, interval, bars, testnet)
     import urllib.request
 
     host = "api.hyperliquid-testnet.xyz" if testnet else "api.hyperliquid.xyz"

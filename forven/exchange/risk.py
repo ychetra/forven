@@ -97,17 +97,17 @@ def _get_risk_limits() -> dict[str, float]:
     if not settings:
         return base_limits
 
-    # max_drawdown_pct (e.g. 30 -> 0.30)
-    # Clamp to [1%, 30%] — values outside this range indicate misconfiguration.
+    # max_drawdown_pct (e.g. 50 -> 0.50)
+    # Clamp to [1%, 50%] — testnet/paper allows up to 50%.
     try:
         if "max_drawdown_pct" in settings:
             raw_dd = float(settings["max_drawdown_pct"]) / 100.0
-            if raw_dd > 0.30:
+            if raw_dd > 0.50:
                 log.warning(
-                    "max_drawdown_pct override %.1f%% exceeds 30%% cap — clamping to 30%%",
+                    "max_drawdown_pct override %.1f%% exceeds 50%% cap — clamping to 50%%",
                     raw_dd * 100,
                 )
-                raw_dd = 0.30
+                raw_dd = 0.50
             elif raw_dd < 0.01:
                 log.warning(
                     "max_drawdown_pct override %.2f%% below 1%% floor — clamping to 1%%",
@@ -141,6 +141,14 @@ def _get_risk_limits() -> dict[str, float]:
             cap = float(settings["initial_capital"])
             if cap > 0:
                 base_limits["daily_loss_limit"] = float(settings["max_daily_loss"]) / cap
+    except Exception:
+        pass
+
+    # portfolio_budget_pct (e.g. 100 -> 1.00); clamped to [0.01, 1.0]
+    try:
+        if "portfolio_budget_pct" in settings:
+            raw_budget = float(settings["portfolio_budget_pct"]) / 100.0
+            base_limits["portfolio_budget"] = max(0.01, min(1.0, raw_budget))
     except Exception:
         pass
 
